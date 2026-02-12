@@ -1,0 +1,307 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Mein Space Shooter Deluxe</title>
+    <style>
+        /* --- OPTIK & LAYOUT --- */
+        body {
+            margin: 0; padding: 0;
+            background-color: #0b0c10;
+            color: white;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            display: flex; justify-content: center; align-items: center;
+            height: 100vh; overflow: hidden;
+            touch-action: none; /* Wichtig für Handy-Steuerung */
+        }
+
+        #gameWrapper {
+            position: relative;
+            width: 100vw; height: 100vh;
+            max-width: 800px; max-height: 600px;
+            box-shadow: 0 0 50px rgba(0, 255, 255, 0.2);
+        }
+
+        canvas {
+            background-color: #000;
+            display: block;
+            width: 100%; height: 100%;
+        }
+
+        /* Schichten (Overlays) */
+        .overlay {
+            position: absolute; top: 0; left: 0;
+            width: 100%; height: 100%;
+            display: flex; flex-direction: column;
+            justify-content: center; align-items: center;
+            background: rgba(0, 0, 0, 0.85);
+            z-index: 100; /* Ganz nach vorne */
+            text-align: center;
+        }
+
+        /* Score-Anzeige oben */
+        #scoreboard {
+            position: absolute; top: 15px; left: 15px;
+            z-index: 50; pointer-events: none;
+            font-size: 18px; line-height: 1.4;
+        }
+
+        /* Buttons Design */
+        button {
+            background: #4ecca3; border: none;
+            padding: 15px 40px; margin: 10px;
+            font-size: 20px; font-weight: bold;
+            color: #1a1a2e; border-radius: 10px;
+            cursor: pointer; transition: 0.2s;
+        }
+        button:active { transform: scale(0.9); background: #66fcf1; }
+
+        /* Handy Steuerung */
+        #touchControls {
+            position: absolute; bottom: 20px; width: 100%;
+            display: flex; justify-content: space-between;
+            padding: 0 20px; box-sizing: border-box;
+            z-index: 80; pointer-events: none;
+        }
+        .t-btn {
+            width: 80px; height: 80px;
+            background: rgba(255, 255, 255, 0.1);
+            border: 2px solid #4ecca3; border-radius: 50%;
+            display: flex; justify-content: center; align-items: center;
+            font-size: 30px; pointer-events: auto;
+        }
+        .fire-btn { border-color: #ff2e63; color: #ff2e63; }
+
+        #powerupMessage { color: #ff2e63; font-weight: bold; display: none; }
+    </style>
+</head>
+<body>
+
+    <div id="gameWrapper">
+        <div id="scoreboard">
+            <div style="color: #4ecca3;">PUNKTE: <span id="score">0</span></div>
+            <div style="color: #fce38a; font-size: 14px;">BESTE: <span id="highscore">0</span></div>
+            <div id="powerupMessage">TRIPLE SHOT: <span id="time">0</span>s</div>
+        </div>
+
+        <canvas id="gameCanvas" width="800" height="600"></canvas>
+
+        <div id="startMenu" class="overlay">
+            <h1 style="color: #4ecca3; font-size: 40px;">SPACE DEFENDER</h1>
+            <p>Wähle deine Mission:</p>
+            <button onpointerdown="initGame('easy')">LEICHT</button>
+            <button onpointerdown="initGame('medium')">MITTEL</button>
+            <button onpointerdown="initGame('hard')">SCHWER</button>
+        </div>
+
+        <div id="gameOver" class="overlay" style="display: none;">
+            <h1 style="color: #ff2e63;">MISSION GESCHEITERT</h1>
+            <p>Dein Score: <span id="finalScore">0</span></p>
+            <button onpointerdown="location.reload()">NEUSTART</button>
+        </div>
+
+        <div id="touchControls">
+            <div style="display: flex; gap: 15px; pointer-events: none;">
+                <div class="t-btn" id="btnLeft">◀</div>
+                <div class="t-btn" id="btnRight">▶</div>
+            </div>
+            <div class="t-btn fire-btn" id="btnFire">🔥</div>
+        </div>
+    </div>
+
+    <script>
+        // ==========================================
+        // 1. EINSTELLUNGEN (Hier kannst du basteln!)
+        // ==========================================
+        const CONFIG = {
+            playerSpeed: 8,
+            bulletSpeed: 10,
+            powerupDuration: 8, // Wie lange hält der Triple-Shot (Sekunden)
+            difficulty: {
+                easy:   { spawn: 70, speed: 3, points: 10 },
+                medium: { spawn: 45, speed: 5, points: 20 },
+                hard:   { spawn: 25, speed: 8, points: 50 }
+            }
+        };
+
+        // ==========================================
+        // 2. VARIABLEN & SETUP
+        // ==========================================
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        
+        // Bilder vorbereiten
+        const imgPlayer = new Image(); imgPlayer.src = 'spieler.png';
+        const imgEnemy = new Image();  imgEnemy.src = 'gegner.png';
+        const imgBullet = new Image(); imgBullet.src = 'schuss.png';
+        const imgPower = new Image();  imgPower.src = 'powerup.png';
+
+        let gameRunning = false;
+        let score = 0;
+        let frames = 0;
+        let activeLevel = CONFIG.difficulty.medium;
+        
+        let tripleActive = false;
+        let tripleTimer = 0;
+
+        // Spiel-Objekte
+        const player = { x: 370, y: 500, w: 60, h: 60, dx: 0 };
+        let bullets = [], enemies = [], powerups = [];
+
+        // Highscore laden
+        document.getElementById('highscore').innerText = localStorage.getItem('mySpaceHighscore') || 0;
+
+        // ==========================================
+        // 3. STEUERUNG (PC & Handy)
+        // ==========================================
+        
+        // Tastatur
+        window.addEventListener('keydown', e => {
+            if (e.key === 'ArrowLeft' || e.key === 'a') player.dx = -CONFIG.playerSpeed;
+            if (e.key === 'ArrowRight' || e.key === 'd') player.dx = CONFIG.playerSpeed;
+            if (e.key === ' ' || e.key === 'ArrowUp') shoot();
+        });
+        window.addEventListener('keyup', () => player.dx = 0);
+
+        // Handy Buttons
+        const bindBtn = (id, onStart, onEnd) => {
+            const b = document.getElementById(id);
+            b.addEventListener('pointerdown', e => { e.preventDefault(); onStart(); });
+            b.addEventListener('pointerup', e => { e.preventDefault(); onEnd(); });
+            b.addEventListener('pointerleave', e => { e.preventDefault(); onEnd(); });
+        };
+
+        bindBtn('btnLeft', () => player.dx = -CONFIG.playerSpeed, () => player.dx = 0);
+        bindBtn('btnRight', () => player.dx = CONFIG.playerSpeed, () => player.dx = 0);
+        document.getElementById('btnFire').addEventListener('pointerdown', e => { e.preventDefault(); shoot(); });
+
+        // ==========================================
+        // 4. SPIEL-LOGIK
+        // ==========================================
+
+        function shoot() {
+            if (!gameRunning) return;
+            const shots = tripleActive ? [-3, 0, 3] : [0]; // Winkel der Schüsse
+            shots.forEach(angle => {
+                bullets.push({ x: player.x + player.w/2 - 5, y: player.y, w: 10, h: 20, angle: angle });
+            });
+        }
+
+        function checkCollision(a, b) {
+            return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+        }
+
+        function update() {
+            if (!gameRunning) return;
+
+            // Spieler bewegen (Grenzen beachten)
+            player.x += player.dx;
+            if (player.x < 0) player.x = 0;
+            if (player.x > canvas.width - player.w) player.x = canvas.width - player.w;
+
+            // Powerup Timer
+            if (tripleActive) {
+                tripleTimer -= 1/60;
+                document.getElementById('time').innerText = Math.ceil(tripleTimer);
+                if (tripleTimer <= 0) {
+                    tripleActive = false;
+                    document.getElementById('powerupMessage').style.display = 'none';
+                }
+            }
+
+            // Schüsse bewegen
+            bullets.forEach((b, i) => {
+                b.y -= CONFIG.bulletSpeed;
+                b.x += b.angle;
+                if (b.y < -20) bullets.splice(i, 1);
+            });
+
+            // Gegner spawnen & bewegen
+            if (frames % activeLevel.spawn === 0) {
+                enemies.push({ x: Math.random() * (canvas.width - 50), y: -50, w: 50, h: 50, s: activeLevel.speed });
+            }
+            enemies.forEach((e, i) => {
+                e.y += e.s;
+                if (e.y > canvas.height) enemies.splice(i, 1);
+                
+                // Kollision mit Spieler
+                if (checkCollision(player, e)) endGame();
+
+                // Kollision mit Schuss
+                bullets.forEach((b, bi) => {
+                    if (checkCollision(b, e)) {
+                        enemies.splice(i, 1);
+                        bullets.splice(bi, 1);
+                        score += activeLevel.points;
+                        document.getElementById('score').innerText = score;
+                    }
+                });
+            });
+
+            // Powerups spawnen & bewegen (ca. alle 15 sek)
+            if (frames % 900 === 0) {
+                powerups.push({ x: Math.random() * (canvas.width - 40), y: -40, w: 40, h: 40 });
+            }
+            powerups.forEach((p, i) => {
+                p.y += 3;
+                if (checkCollision(player, p)) {
+                    tripleActive = true;
+                    tripleTimer = CONFIG.powerupDuration;
+                    document.getElementById('powerupMessage').style.display = 'block';
+                    powerups.splice(i, 1);
+                }
+                if (p.y > canvas.height) powerups.splice(i, 1);
+            });
+
+            frames++;
+        }
+
+        // ==========================================
+        // 5. ZEICHNEN
+        // ==========================================
+
+        function draw() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            // Hilfsfunktion: Zeichnet Bild oder Ersatz-Rechteck
+            const render = (img, obj, color) => {
+                if (img.complete && img.naturalHeight !== 0) {
+                    ctx.drawImage(img, obj.x, obj.y, obj.w, obj.h);
+                } else {
+                    ctx.fillStyle = color;
+                    ctx.fillRect(obj.x, obj.y, obj.w, obj.h);
+                }
+            };
+
+            render(imgPlayer, player, '#4ecca3');
+            bullets.forEach(b => render(imgBullet, b, '#ff2e63'));
+            enemies.forEach(e => render(imgEnemy, e, '#fce38a'));
+            powerups.forEach(p => render(imgPower, p, '#00ff00'));
+
+            if (gameRunning) requestAnimationFrame(() => { update(); draw(); });
+        }
+
+        // ==========================================
+        // 6. GAME STATES (Start/Ende)
+        // ==========================================
+
+        function initGame(lvl) {
+            activeLevel = CONFIG.difficulty[lvl];
+            document.getElementById('startMenu').style.display = 'none';
+            gameRunning = true;
+            draw(); // Loop starten
+        }
+
+        function endGame() {
+            gameRunning = false;
+            document.getElementById('gameOver').style.display = 'flex';
+            document.getElementById('finalScore').innerText = score;
+            
+            const high = localStorage.getItem('mySpaceHighscore') || 0;
+            if (score > high) localStorage.setItem('mySpaceHighscore', score);
+        }
+
+    </script>
+</body>
+</html>
